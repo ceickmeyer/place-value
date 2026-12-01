@@ -981,6 +981,13 @@
 		min-width: 0;
 		flex: 0 1 auto;
 	}
+	/* zero-width first item: even the first chip wraps out of sight (instead of being cut off) when it doesn't fit */
+	.chips::before {
+		content: '';
+		width: 0;
+		height: 44px;
+		margin-right: -4px;
+	}
 	.quick .help {
 		flex: 0 0 auto;
 	}
