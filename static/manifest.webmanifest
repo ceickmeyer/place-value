@@ -1,0 +1,14 @@
+{
+	"name": "Place Value Disks",
+	"short_name": "Disks",
+	"start_url": "/",
+	"display": "standalone",
+	"orientation": "any",
+	"background_color": "#fff8ec",
+	"theme_color": "#fff8ec",
+	"icons": [
+		{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+		{ "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+		{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+	]
+}
