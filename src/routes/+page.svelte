@@ -25,7 +25,7 @@
 
 	let prob = $state<Problem | null>(null);
 	let input = $state('');
-	let showLabels = $state(true);
+	let showLabels = $state(false);
 	let showHelp = $state(false);
 	let soundOn = $state(true);
 	$effect(() => setSound(soundOn));
@@ -115,7 +115,6 @@
 			const saved = JSON.parse(localStorage.getItem(STORE) ?? 'null');
 			if (saved) {
 				prob = saved.prob ?? null;
-				showLabels = saved.showLabels ?? true;
 				zoom = saved.zoom ?? 1;
 				strokes = saved.strokes ?? [];
 				input = saved.input ?? '';
@@ -626,9 +625,11 @@
 		</form>
 
 		<div class="quick">
-			{#each QUICK as f}
-				<button type="button" onclick={() => quick(f)}>{f}</button>
-			{/each}
+			<div class="chips">
+				{#each QUICK as f}
+					<button type="button" onclick={() => quick(f)}>{f}</button>
+				{/each}
+			</div>
 			<button type="button" class="help" class:active={showHelp} onclick={() => (showHelp = !showHelp)} aria-label="What can I type?">?</button>
 		</div>
 
@@ -703,7 +704,7 @@
 					{#each prob.rows as row, r}
 						<div class="rlabel {row.kind}" class:sep={row.kind === 'answer'}>
 							{#if row.kind === 'take'}<small>take away</small>{/if}
-							<span class="sign">{row.sign}</span>{row.label}
+							<span class="sign">{row.sign}</span>{#if showLabels}{row.label}{/if}
 						</div>
 						{#each cols as p (p)}
 							{@const n = row.counts[p]}
@@ -822,7 +823,7 @@
 	}
 	header {
 		display: flex;
-		flex-wrap: wrap;
+		flex-wrap: nowrap;
 		align-items: center;
 		gap: 10px 12px;
 		padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
@@ -835,9 +836,13 @@
 		display: flex;
 		gap: 10px;
 		align-items: center;
+		flex: 0 1 auto;
+		min-width: 0;
 	}
 	input {
 		width: 230px;
+		min-width: 90px;
+		flex: 0 1 auto;
 		font-size: 26px;
 		font-weight: 800;
 		text-align: center;
@@ -852,6 +857,8 @@
 		box-shadow: 0 0 0 4px #ffb70355;
 	}
 	.add {
+		flex: 0 0 auto;
+		white-space: nowrap;
 		font-size: 22px;
 		font-weight: 800;
 		padding: 0 14px;
@@ -865,10 +872,26 @@
 		transform: translateY(3px);
 		box-shadow: 0 1px 0 #2b2d42;
 	}
+	/* The quick-pick row must never push the header onto a second line.
+	   It takes whatever space is left; chips that don't fit wrap onto a
+	   hidden line (so no chip is ever half cut off) and stay reachable via ?. */
 	.quick {
 		display: flex;
 		gap: 4px;
+		flex: 1 1 0;
+		min-width: 44px;
+	}
+	.chips {
+		display: flex;
 		flex-wrap: wrap;
+		gap: 4px;
+		height: 44px;
+		overflow: hidden;
+		min-width: 0;
+		flex: 0 1 auto;
+	}
+	.quick .help {
+		flex: 0 0 auto;
 	}
 	.quick button {
 		font-size: 17px;
@@ -946,6 +969,7 @@
 		margin-left: auto;
 		display: flex;
 		gap: 8px;
+		flex: 0 0 auto;
 	}
 	.zoom {
 		display: flex;
