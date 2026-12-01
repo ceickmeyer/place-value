@@ -44,6 +44,9 @@
 	let toast = $state('');
 	let toastTimer: ReturnType<typeof setTimeout>;
 	let zoom = $state(1);
+	// screen-pixel offset of the board, set by two-finger panning
+	let panX = $state(0);
+	let panY = $state(0);
 	const ZOOMS = [0.4, 0.5, 0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2];
 	type Tool = 'move' | 'pen' | 'eraser';
 	type Stroke = { id: number; pts: number[] }; // flat [x0, y0, x1, y1, ...] in board units
@@ -116,6 +119,8 @@
 			if (saved) {
 				prob = saved.prob ?? null;
 				zoom = saved.zoom ?? 1;
+				panX = saved.panX ?? 0;
+				panY = saved.panY ?? 0;
 				strokes = saved.strokes ?? [];
 				input = saved.input ?? '';
 				soundOn = saved.soundOn ?? true;
@@ -126,7 +131,7 @@
 	});
 
 	$effect(() => {
-		const data = JSON.stringify({ prob, showLabels, zoom, strokes, input, soundOn });
+		const data = JSON.stringify({ prob, showLabels, zoom, panX, panY, strokes, input, soundOn });
 		if (!loaded) return;
 		try {
 			localStorage.setItem(STORE, data);
@@ -178,18 +183,99 @@
 		const bh = board.clientHeight - 90;
 		const z = Math.min(bw / mat.offsetWidth, bh / mat.offsetHeight);
 		zoom = Math.max(0.35, Math.min(1.3, Math.floor(z * 100) / 100));
+		panX = panY = 0;
 	}
 
+	/** Zoom buttons: step through ZOOMS, keeping what's on screen roughly in place. */
 	function setZoom(dir: number) {
-		if (dir > 0) zoom = ZOOMS.find((z) => z > zoom + 1e-6) ?? zoom;
-		else zoom = [...ZOOMS].reverse().find((z) => z < zoom - 1e-6) ?? zoom;
+		const z =
+			dir > 0
+				? (ZOOMS.find((z) => z > zoom + 1e-6) ?? zoom)
+				: ([...ZOOMS].reverse().find((z) => z < zoom - 1e-6) ?? zoom);
+		panX *= z / zoom;
+		panY *= z / zoom;
+		zoom = z;
 	}
 
-	/** The world is scaled around the top center of the board. */
-	function toWorld(e: PointerEvent) {
+	/** The world is panned, then scaled around the top center of the board. */
+	function toWorld(e: { clientX: number; clientY: number }) {
 		const r = board.getBoundingClientRect();
 		const cx = r.width / 2;
-		return { x: cx + (e.clientX - r.left - cx) / zoom, y: (e.clientY - r.top) / zoom };
+		return { x: cx + (e.clientX - r.left - cx - panX) / zoom, y: (e.clientY - r.top - panY) / zoom };
+	}
+
+	// ---------- two-finger pinch to zoom / drag to pan ----------
+	// Touch pointers currently down on the board, and the pinch in progress (if any).
+	const touches = new Map<number, { x: number; y: number }>();
+	let pinch = $state<{ a: number; b: number; d0: number; z0: number; w: { x: number; y: number } } | null>(null);
+	const PINCH_MIN = 0.3,
+		PINCH_MAX = 2.5;
+
+	/** Called (capture phase) for every touch that lands on the board. Returns true if it was taken for a pinch. */
+	function pinchDown(e: PointerEvent) {
+		if (e.pointerType !== 'touch') return false;
+		touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		if (pinch) return true; // a third finger: ignore it
+		if (touches.size !== 2) return false;
+		const other = [...touches.keys()].find((id) => id !== e.pointerId)!;
+		// Cancel whatever the first finger had started.
+		if (drag && drag.pid === other) {
+			drag = null;
+			lifted = null;
+			ghost = null;
+			hover = null;
+		}
+		if (inking.has(other)) {
+			const st = inking.get(other);
+			inking.delete(other);
+			if (st) strokes = strokes.filter((s) => s.id !== st.id);
+		}
+		const A = touches.get(other)!,
+			B = touches.get(e.pointerId)!;
+		pinch = {
+			a: other,
+			b: e.pointerId,
+			d0: Math.max(1, Math.hypot(A.x - B.x, A.y - B.y)),
+			z0: zoom,
+			w: toWorld({ clientX: (A.x + B.x) / 2, clientY: (A.y + B.y) / 2 })
+		};
+		try {
+			board.setPointerCapture(e.pointerId);
+		} catch {}
+		return true;
+	}
+	/** Returns true if this pointer belongs to the pinch (so nothing else should handle it). */
+	function pinchMove(e: PointerEvent) {
+		if (!touches.has(e.pointerId)) return false;
+		touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		if (!pinch) return false;
+		if (e.pointerId !== pinch.a && e.pointerId !== pinch.b) return true;
+		const A = touches.get(pinch.a)!,
+			B = touches.get(pinch.b)!;
+		const r = board.getBoundingClientRect();
+		const z = Math.min(PINCH_MAX, Math.max(PINCH_MIN, (pinch.z0 * Math.hypot(A.x - B.x, A.y - B.y)) / pinch.d0));
+		const cx = r.width / 2;
+		// keep the point that started under the fingers under the fingers
+		zoom = z;
+		panX = (A.x + B.x) / 2 - r.left - cx - z * (pinch.w.x - cx);
+		panY = (A.y + B.y) / 2 - r.top - z * pinch.w.y;
+		return true;
+	}
+	function pinchUp(e: PointerEvent) {
+		if (!touches.delete(e.pointerId)) return false;
+		if (!pinch) return false;
+		if (e.pointerId === pinch.a || e.pointerId === pinch.b) pinch = null;
+		return true;
+	}
+	function winMove(e: PointerEvent) {
+		if (pinchMove(e)) return;
+		if (inking.has(e.pointerId)) onInkMove(e);
+		else onMove(e);
+	}
+	function winUp(e: PointerEvent) {
+		if (pinchUp(e)) return;
+		if (inking.has(e.pointerId)) onInkUp(e);
+		else onUp(e);
 	}
 
 	function snapshot() {
@@ -539,6 +625,11 @@
 	function onInkDown(e: PointerEvent) {
 		if ((e.target as Element).closest?.('.palette, button')) return;
 		if (e.pointerType === 'mouse' && e.button !== 0) return;
+		if (pinchDown(e)) {
+			e.preventDefault();
+			e.stopPropagation();
+			return;
+		}
 		if (e.pointerType === 'pen') pencilSeen = true;
 		const inks = e.pointerType === 'pen' || (tool !== 'move' && !(e.pointerType === 'touch' && pencilSeen));
 		if (!inks) return;
@@ -602,9 +693,9 @@
 {/snippet}
 
 <svelte:window
-	onpointermove={(e) => (inking.has(e.pointerId) ? onInkMove(e) : onMove(e))}
-	onpointerup={(e) => (inking.has(e.pointerId) ? onInkUp(e) : onUp(e))}
-	onpointercancel={(e) => (inking.has(e.pointerId) ? onInkUp(e) : onUp(e))}
+	onpointermove={winMove}
+	onpointerup={winUp}
+	onpointercancel={winUp}
 />
 
 <div class="app">
@@ -679,7 +770,7 @@
 			</div>
 		{/if}
 
-		<div class="world" style:transform="scale({zoom})">
+		<div class="world" class:pinching={pinch} style:transform="translate({panX}px, {panY}px) scale({zoom})">
 			{#if prob}
 				<div
 					class="mat"
@@ -1050,6 +1141,9 @@
 		transform-origin: top center;
 		transition: transform 0.18s ease;
 		pointer-events: none;
+	}
+	.world.pinching {
+		transition: none;
 	}
 
 	/* ---------- the place value mat ---------- */
