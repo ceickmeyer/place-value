@@ -45,6 +45,8 @@
 	let prob = $state<Problem | null>(null);
 	let input = $state('');
 	let showLabels = $state(false);
+	// hard mode: no automatic trades and no trimming. Every pile you move has to be the right size.
+	let hard = $state(false);
 	let showHelp = $state(false);
 	let soundOn = $state(true);
 	$effect(() => setSound(soundOn));
@@ -167,6 +169,7 @@
 				strokes = saved.strokes ?? [];
 				input = saved.input ?? '';
 				soundOn = saved.soundOn ?? true;
+				hard = saved.hard ?? false;
 				nextId = Math.max(0, ...strokes.map((s) => s.id)) + 1;
 				hadAnswer = !!(prob && solved(prob)); // no shimmer for a board that was already solved
 			}
@@ -175,7 +178,7 @@
 	});
 
 	$effect(() => {
-		const data = JSON.stringify({ prob, showLabels, zoom, panX, panY, strokes, input, soundOn });
+		const data = JSON.stringify({ prob, showLabels, zoom, panX, panY, strokes, input, soundOn, hard });
 		if (!loaded) return;
 		try {
 			localStorage.setItem(STORE, data);
@@ -484,7 +487,7 @@
 		dest.counts[q] += groups;
 		fresh = { r: r2, p: q, n: groups, key: nextId++ };
 		busy = false;
-		if (had > 0 && dest.counts[q] >= 10 && q < MAX_P) {
+		if (!hard && had > 0 && dest.counts[q] >= 10 && q < MAX_P) {
 			await sleep(250);
 			await combine(r2, q);
 		}
@@ -598,7 +601,7 @@
 			if (c) {
 				const [r, p] = c.getAttribute('data-cell')!.split('-').map(Number);
 				const notTake = prob?.rows[r].kind !== 'take';
-				const up = p === drag.p + 1 && drag.k >= 10 && notTake;
+				const up = p === drag.p + 1 && (hard ? drag.k === 10 : drag.k >= 10) && notTake;
 				const down = p === drag.p - 1 && notTake;
 				return { r, p, ok: (p === drag.p && r !== drag.r) || up || down };
 			}
@@ -640,6 +643,11 @@
 				say(`Trade them in a row above first, then take away`);
 				return;
 			}
+			if (hard && d.k !== 10) {
+				nopeSound();
+				say(`Hard mode: grab exactly 10 ${name} to make a ${placeName(d.p + 1, 1)}. You grabbed ${d.k}`);
+				return;
+			}
 			const groups = Math.floor(d.k / 10);
 			if (!groups) {
 				nopeSound();
@@ -677,6 +685,11 @@
 				say(`You've already taken away enough ${PLACE[d.p].toLowerCase()}`);
 				return;
 			}
+			if (k > room && hard) {
+				nopeSound();
+				say(`Hard mode: take away exactly what you need. Only ${room} more ${placeName(d.p, room)}, but you grabbed ${k}`);
+				return;
+			}
 			if (k > room) {
 				k = room;
 				say(`Only ${room} more ${placeName(d.p, room)} to take away. The rest stay put`);
@@ -690,7 +703,7 @@
 		if (dest.kind === 'take') takeSound(k);
 		else putSound(k);
 		// joining a pile that now has ten or more -> trade for one of the next place
-		if (dest.kind !== 'take' && had > 0 && dest.counts[d.p] >= 10 && d.p < MAX_P) combine(t.r, d.p);
+		if (!hard && dest.kind !== 'take' && had > 0 && dest.counts[d.p] >= 10 && d.p < MAX_P) combine(t.r, d.p);
 	}
 
 	function clearBoard() {
@@ -814,6 +827,17 @@
 				<button type="button" onclick={() => { setZoom(1); blipSound(true); }} disabled={zoom >= ZOOMS[ZOOMS.length - 1]} aria-label="Zoom in">+</button>
 			</div>
 			<button type="button" class="toggle" class:active={soundOn} onclick={() => { soundOn = !soundOn; unlockAudio(); if (soundOn) helloSound(); }} aria-label="Sound">{soundOn ? '🔊' : '🔇'}</button>
+			<button
+				type="button"
+				class="toggle hard"
+				class:active={hard}
+				onclick={() => {
+					hard = !hard;
+					blipSound(hard);
+					say(hard ? 'Hard mode: piles only trade when you drag exactly 10 into the next column' : 'Easy mode: piles of 10 trade by themselves');
+				}}
+				aria-pressed={hard}>{hard ? '🔥 Hard' : 'Hard'}</button
+			>
 			<button type="button" class="toggle" class:active={showLabels} onclick={() => { showLabels = !showLabels; blipSound(showLabels); }}>Labels</button>
 			<button type="button" class="ghostbtn" onclick={clearBoard}>Clear</button>
 		</div>
@@ -834,6 +858,7 @@
 					Or drag <b>ten</b> disks <b>into the next column up</b> and they squeeze into one.<br />
 					Drag a disk <b>into the next column down</b> (or just tap it) to break it into ten.<br />
 					<b>Tap</b> a disk to break it into ten of the next place down. Drag to 🗑️ to take disks away.
+					<b>Hard</b> mode: nothing trades by itself. Grab <b>exactly 10</b> to trade up, and take away exactly what you need.
 				</div>
 			</div>
 		{/if}
@@ -1199,6 +1224,9 @@
 	}
 	.toggle.active {
 		background: #80ed99;
+	}
+	.toggle.hard.active {
+		background: #ff8fa3;
 	}
 	.error {
 		position: absolute;
