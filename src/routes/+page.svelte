@@ -17,7 +17,26 @@
 		value,
 		type Problem
 	} from '../lib/disks';
-	import { explodeSound, gatherSound, landSound, nopeSound, setSound, unlockAudio } from '../lib/sound';
+	import {
+		blipSound,
+		clearSound,
+		explodeSound,
+		flipSound,
+		gatherSound,
+		helloSound,
+		landSound,
+		newProblemSound,
+		nopeSound,
+		pickUpSound,
+		putSound,
+		readySound,
+		resetSound,
+		setSound,
+		takeSound,
+		trashSound,
+		undoSound,
+		unlockAudio
+	} from '../lib/sound';
 
 	const STORE = 'place-value-board-v1';
 	const TAP_SLOP = 8;
@@ -116,6 +135,13 @@
 	$effect(() => {
 		if (!answer) revealed = false;
 	});
+	// a little shimmer the moment the disks show the answer (the card can be flipped now)
+	let hadAnswer = false;
+	$effect(() => {
+		const a = !!answer;
+		if (a && !hadAnswer && loaded) readySound();
+		hadAnswer = a;
+	});
 
 	function flip() {
 		unlockAudio();
@@ -126,6 +152,7 @@
 			return;
 		}
 		revealed = true;
+		flipSound();
 	}
 	const cols = $derived(prob ? Array.from({ length: prob.maxP + 1 }, (_, i) => prob!.maxP - i) : []);
 
@@ -141,6 +168,7 @@
 				input = saved.input ?? '';
 				soundOn = saved.soundOn ?? true;
 				nextId = Math.max(0, ...strokes.map((s) => s.id)) + 1;
+				hadAnswer = !!(prob && solved(prob)); // no shimmer for a board that was already solved
 			}
 		} catch {}
 		loaded = true;
@@ -162,14 +190,16 @@
 		toastTimer = setTimeout(() => (toast = ''), 2600);
 	}
 
-	async function build(e?: Event) {
+	async function build(e?: Event, sound = true) {
 		e?.preventDefault();
 		const r = parseProblem(input);
 		if ('error' in r) {
+			nopeSound();
 			error = r.error;
 			return;
 		}
 		error = '';
+		if (sound) newProblemSound();
 		prob = r;
 		history = [];
 		undoCount = 0;
@@ -217,7 +247,8 @@
 	function reset() {
 		if (!prob) return;
 		input = prob.text;
-		build();
+		resetSound();
+		build(undefined, false);
 	}
 
 	/** Zoom so the whole mat fits on screen. */
@@ -335,6 +366,7 @@
 		prob.maxP = s.maxP;
 		undoCount = history.length;
 		fresh = null;
+		undoSound();
 	}
 
 	// ---------- positions in screen space (for flying disks) ----------
@@ -464,6 +496,7 @@
 		const row = prob.rows[r];
 		if (row.kind === 'take') return;
 		if (p === 0) {
+			nopeSound();
 			say("A one can't be broken into anything smaller");
 			return;
 		}
@@ -551,6 +584,7 @@
 			drag.moved = true;
 			lifted = { r: drag.r, p: drag.p, from: drag.from };
 			fresh = null;
+			pickUpSound(drag.k);
 		}
 		ghost = { p: drag.p, k: drag.k, x: e.clientX - drag.ox, y: e.clientY - drag.oy };
 		hover = hitTest(e);
@@ -594,6 +628,7 @@
 		if (t === 'trash') {
 			snapshot();
 			src.counts[d.p] -= d.k;
+			trashSound();
 			return;
 		}
 		if (t.r === d.r && t.p === d.p) return;
@@ -652,12 +687,15 @@
 		src.counts[d.p] -= k;
 		dest.counts[d.p] += k;
 		fresh = { r: t.r, p: d.p, n: k, key: nextId++ };
+		if (dest.kind === 'take') takeSound(k);
+		else putSound(k);
 		// joining a pile that now has ten or more -> trade for one of the next place
 		if (dest.kind !== 'take' && had > 0 && dest.counts[d.p] >= 10 && d.p < MAX_P) combine(t.r, d.p);
 	}
 
 	function clearBoard() {
 		if ((prob || strokes.length) && confirm('Clear everything?')) {
+			clearSound();
 			prob = null;
 			strokes = [];
 			history = [];
@@ -764,19 +802,19 @@
 				<button type="button" onclick={() => randomProblem('+')} aria-label="New addition problem">🎲 +</button>
 				<button type="button" onclick={() => randomProblem('−')} aria-label="New subtraction problem">🎲 −</button>
 			</div>
-			<button type="button" class="help" class:active={showHelp} onclick={() => (showHelp = !showHelp)} aria-label="What can I type?">?</button>
+			<button type="button" class="help" class:active={showHelp} onclick={() => { showHelp = !showHelp; blipSound(showHelp); }} aria-label="What can I type?">?</button>
 		</div>
 
 		<div class="right">
 			<button type="button" class="ghostbtn" onclick={undo} disabled={!undoCount}>↶ Undo</button>
 			<button type="button" class="ghostbtn" onclick={reset} disabled={!prob}>↺ Reset</button>
 			<div class="zoom" role="group" aria-label="Zoom">
-				<button type="button" onclick={() => setZoom(-1)} disabled={zoom <= ZOOMS[0]} aria-label="Zoom out">−</button>
+				<button type="button" onclick={() => { setZoom(-1); blipSound(false); }} disabled={zoom <= ZOOMS[0]} aria-label="Zoom out">−</button>
 				<button type="button" class="pct" onclick={fit} aria-label="Fit to screen">{Math.round(zoom * 100)}%</button>
-				<button type="button" onclick={() => setZoom(1)} disabled={zoom >= ZOOMS[ZOOMS.length - 1]} aria-label="Zoom in">+</button>
+				<button type="button" onclick={() => { setZoom(1); blipSound(true); }} disabled={zoom >= ZOOMS[ZOOMS.length - 1]} aria-label="Zoom in">+</button>
 			</div>
-			<button type="button" class="toggle" class:active={soundOn} onclick={() => { soundOn = !soundOn; unlockAudio(); }} aria-label="Sound">{soundOn ? '🔊' : '🔇'}</button>
-			<button type="button" class="toggle" class:active={showLabels} onclick={() => (showLabels = !showLabels)}>Labels</button>
+			<button type="button" class="toggle" class:active={soundOn} onclick={() => { soundOn = !soundOn; unlockAudio(); if (soundOn) helloSound(); }} aria-label="Sound">{soundOn ? '🔊' : '🔇'}</button>
+			<button type="button" class="toggle" class:active={showLabels} onclick={() => { showLabels = !showLabels; blipSound(showLabels); }}>Labels</button>
 			<button type="button" class="ghostbtn" onclick={clearBoard}>Clear</button>
 		</div>
 		{#if error}<div class="error">{error}</div>{/if}
@@ -909,15 +947,15 @@
 		{/if}
 
 		<div class="palette" role="radiogroup" aria-label="Tool">
-			<button role="radio" aria-checked={tool === 'move'} class:active={tool === 'move'} onclick={() => (tool = 'move')} aria-label="Move">✋</button>
-			<button role="radio" aria-checked={tool === 'pen'} class:active={tool === 'pen'} onclick={() => (tool = 'pen')} aria-label="Pen">
+			<button role="radio" aria-checked={tool === 'move'} class:active={tool === 'move'} onclick={() => { tool = 'move'; blipSound(); }} aria-label="Move">✋</button>
+			<button role="radio" aria-checked={tool === 'pen'} class:active={tool === 'pen'} onclick={() => { tool = 'pen'; blipSound(); }} aria-label="Pen">
 				<svg viewBox="0 0 24 24" width="26" height="26"><path d="M4 20l1-5L16 4l4 4L9 19z" fill="#fff" stroke="#2b2d42" stroke-width="2" stroke-linejoin="round"/><path d="M4 20l1-5 4 4z" fill={INK} stroke="#2b2d42" stroke-width="2" stroke-linejoin="round"/></svg>
 			</button>
-			<button role="radio" aria-checked={tool === 'eraser'} class:active={tool === 'eraser'} onclick={() => (tool = 'eraser')} aria-label="Eraser">
+			<button role="radio" aria-checked={tool === 'eraser'} class:active={tool === 'eraser'} onclick={() => { tool = 'eraser'; blipSound(false); }} aria-label="Eraser">
 				<svg viewBox="0 0 24 24" width="26" height="26"><path d="M3 15l9-9 7 7-6 6H8z" fill="#ffb3c1" stroke="#2b2d42" stroke-width="2" stroke-linejoin="round"/><path d="M3 15l5 4h5" fill="none" stroke="#2b2d42" stroke-width="2"/><line x1="7.5" y1="10.5" x2="14.5" y2="17.5" stroke="#2b2d42" stroke-width="2"/></svg>
 			</button>
 			{#if strokes.length}
-				<button class="wipe" onclick={() => (strokes = [])} aria-label="Erase all drawing">Wipe</button>
+				<button class="wipe" onclick={() => { strokes = []; clearSound(); }} aria-label="Erase all drawing">Wipe</button>
 			{/if}
 		</div>
 
