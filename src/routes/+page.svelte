@@ -29,7 +29,8 @@
 	let showHelp = $state(false);
 	let soundOn = $state(true);
 	$effect(() => setSound(soundOn));
-	const QUICK = ['246 + 178', '425 − 178', '302 − 145', '23 × 4', '96 ÷ 4', '99 + 1', '1000 − 1', '357'];
+	// the answer card stays face down until the disks show the answer and it is tapped
+	let revealed = $state(false);
 	const EXAMPLES: [string, string][] = [
 		['357', 'just build a number'],
 		['246 + 178', 'addition (trade 10 ones for a ten)'],
@@ -111,6 +112,21 @@
 	const STAGGER = 50; // between the ten burst pieces
 
 	const answer = $derived(prob ? solved(prob) : null);
+	// if the disks stop showing the answer (undo, more moves), turn the card back over
+	$effect(() => {
+		if (!answer) revealed = false;
+	});
+
+	function flip() {
+		unlockAudio();
+		if (revealed) return;
+		if (!answer) {
+			nopeSound();
+			say('Solve it with the disks first, then flip the card!');
+			return;
+		}
+		revealed = true;
+	}
 	const cols = $derived(prob ? Array.from({ length: prob.maxP + 1 }, (_, i) => prob!.maxP - i) : []);
 
 	onMount(() => {
@@ -157,6 +173,7 @@
 		prob = r;
 		history = [];
 		undoCount = 0;
+		revealed = false;
 		strokes = [];
 		merging = fresh = popping = null;
 		busy = false;
@@ -168,6 +185,33 @@
 	function quick(f: string) {
 		input = f;
 		build();
+	}
+
+	const rand = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo + 1));
+	/** Does a + b need a trade in some place (or a − b a break)? */
+	const regroups = (a: number, b: number, op: '+' | '−') =>
+		[0, 1, 2].some((p) => {
+			const x = Math.floor(a / 10 ** p) % 10,
+				y = Math.floor(b / 10 ** p) % 10;
+			return op === '+' ? x + y > 9 : x < y;
+		});
+
+	/** A fresh 3-digit addition or subtraction problem that needs at least one trade. */
+	function randomProblem(op: '+' | '−') {
+		let text = '';
+		for (let tries = 0; tries < 200; tries++) {
+			let a: number, b: number;
+			if (op === '+') {
+				a = rand(100, 899);
+				b = rand(100, 999 - a);
+			} else {
+				a = rand(200, 999);
+				b = rand(100, a - 1);
+			}
+			text = `${a} ${op} ${b}`;
+			if (regroups(a, b, op) && text !== prob?.text) break;
+		}
+		quick(text);
 	}
 
 	function reset() {
@@ -717,9 +761,8 @@
 
 		<div class="quick">
 			<div class="chips">
-				{#each QUICK as f}
-					<button type="button" onclick={() => quick(f)}>{f}</button>
-				{/each}
+				<button type="button" onclick={() => randomProblem('+')} aria-label="New addition problem">🎲 +</button>
+				<button type="button" onclick={() => randomProblem('−')} aria-label="New subtraction problem">🎲 −</button>
 			</div>
 			<button type="button" class="help" class:active={showHelp} onclick={() => (showHelp = !showHelp)} aria-label="What can I type?">?</button>
 		</div>
@@ -763,7 +806,7 @@
 		{#if !prob}
 			<div class="empty">
 				<div>
-					Type <b>246 + 178</b>, <b>425 − 178</b>, <b>23 × 4</b> or <b>96 ÷ 4</b> and tap <b>Make it!</b><br />
+					Tap <b>🎲 +</b> or <b>🎲 −</b> for a new problem, or type one like <b>23 × 4</b> and tap <b>Make it!</b><br />
 					Drag ten disks up a column to make one · tap a disk to break it into ten<br />
 					Tap <b>?</b> for more
 				</div>
@@ -779,7 +822,17 @@
 				>
 					<div class="title">
 						{prob.text}{#if prob.op}
-							<span class="eq"> = </span>{#if answer}<span class="ans">{answer}</span>{:else}<span class="q">?</span>{/if}
+							<span class="eq"> = </span><button
+								type="button"
+								class="card"
+								class:ready={!!answer}
+								class:flipped={revealed && !!answer}
+								onclick={flip}
+								aria-label={revealed && answer ? `Answer: ${answer}` : 'Flip to see the answer'}
+							>
+								<span class="side front">?</span>
+								<span class="side back">{revealed && answer ? answer : ''}</span>
+							</button>
 						{/if}
 					</div>
 
@@ -1175,27 +1228,75 @@
 		padding: 10px 20px 6px;
 		letter-spacing: 0.5px;
 	}
-	.title .eq,
-	.title .q {
+	.title .eq {
 		opacity: 0.35;
 	}
-	.title .ans {
-		display: inline-block;
-		background: #80ed99;
+	/* The answer card: face down ("?") until solved, then tap to flip it over. */
+	.card {
+		display: inline-grid;
+		vertical-align: middle;
+		min-width: 110px;
+		padding: 0;
+		border: 0;
+		background: none;
+		font: inherit;
+		color: inherit;
+		perspective: 600px;
+		cursor: pointer;
+		touch-action: manipulation;
+	}
+	.card .side {
+		grid-area: 1 / 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 2px 14px;
 		border: 3px solid #2b2d42;
 		border-radius: 12px;
-		padding: 0 12px;
-		animation: tada 0.6s ease;
+		backface-visibility: hidden;
+		-webkit-backface-visibility: hidden;
+		transition: transform 0.6s cubic-bezier(0.3, 1.4, 0.5, 1);
 	}
-	@keyframes tada {
-		0% {
-			transform: scale(0.4);
-		}
-		60% {
-			transform: scale(1.2) rotate(-4deg);
-		}
+	.card .front {
+		background: #eee;
+		border-style: dashed;
+		color: #2b2d4255;
+	}
+	.card .back {
+		background: #80ed99;
+		transform: rotateY(180deg);
+	}
+	.card.ready .front {
+		background: #ffd166;
+		border-style: solid;
+		color: #2b2d42;
+		box-shadow: 0 4px 0 #2b2d42;
+		animation: wiggle 1.6s ease-in-out infinite;
+	}
+	.card.flipped .front {
+		transform: rotateY(-180deg);
+		animation: none;
+	}
+	.card.flipped .back {
+		transform: rotateY(0deg);
+	}
+	@keyframes wiggle {
+		0%,
+		70%,
 		100% {
-			transform: scale(1);
+			rotate: 0deg;
+			scale: 1;
+		}
+		78% {
+			rotate: -5deg;
+			scale: 1.08;
+		}
+		86% {
+			rotate: 5deg;
+			scale: 1.08;
+		}
+		94% {
+			rotate: -2deg;
 		}
 	}
 	.colhead {
